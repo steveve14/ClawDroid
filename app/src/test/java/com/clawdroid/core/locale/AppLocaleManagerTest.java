@@ -21,4 +21,28 @@ class AppLocaleManagerTest {
         assertEquals(AppLocaleManager.LANGUAGE_KOREAN,
                 AppLocaleManager.normalizeLanguage(""));
     }
+
+    @Test
+    void normalizeLanguage_acceptsKoreanAsDefaultLanguage() {
+        assertEquals(AppLocaleManager.LANGUAGE_KOREAN,
+                AppLocaleManager.normalizeLanguage(AppLocaleManager.LANGUAGE_KOREAN));
+    }
+
+    @Test
+    void normalizeLanguage_doesNotCoerceUppercaseEnglish() {
+        assertEquals(AppLocaleManager.LANGUAGE_KOREAN,
+                AppLocaleManager.normalizeLanguage("EN"));
+    }
+
+    @Test
+    void normalizeLanguage_doesNotCoerceRegionalEnglishTag() {
+        assertEquals(AppLocaleManager.LANGUAGE_KOREAN,
+                AppLocaleManager.normalizeLanguage("en-US"));
+    }
+
+    @Test
+    void normalizeLanguage_doesNotTrimLanguageTags() {
+        assertEquals(AppLocaleManager.LANGUAGE_KOREAN,
+                AppLocaleManager.normalizeLanguage(" en "));
+    }
 }

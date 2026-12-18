@@ -3,6 +3,7 @@ package com.clawdroid.feature.tools.tool;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -66,6 +67,75 @@ class ToolExecutorTest {
         assertEquals("{\"text\":\"hello\"}", entity.getToolParams());
     }
 
+    @Test
+    void execute_withoutToolName_returnsValidationErrorAndDoesNotAudit() {
+        ToolResult result = executor.execute(new ToolCall("", new LinkedHashMap<>()), "message-1")
+                .blockingGet();
+
+        assertEquals("unknown", result.getToolName());
+        assertEquals("도구 이름이 필요합니다.", result.getResult());
+        verify(toolCallDao, never()).insert(any(ToolCallEntity.class));
+    }
+
+    @Test
+    void execute_withUnknownTool_persistsErrorAudit() {
+        ToolResult result = executor.execute(new ToolCall("missing", new LinkedHashMap<>()), "message-1")
+                .blockingGet();
+
+        assertEquals("missing", result.getToolName());
+        assertEquals("도구를 찾을 수 없습니다: missing", result.getResult());
+        ArgumentCaptor<ToolCallEntity> captor = ArgumentCaptor.forClass(ToolCallEntity.class);
+        verify(toolCallDao).insert(captor.capture());
+        assertEquals("error", captor.getValue().getStatus());
+        assertEquals("missing", captor.getValue().getToolName());
+    }
+
+    @Test
+    void execute_withDisabledTool_returnsErrorAndPersistsAudit() {
+        registry.register(new EchoTool());
+        registry.setEnabled("echo", false);
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("text", "hello");
+
+        ToolResult result = executor.execute(new ToolCall("echo", params), "message-1")
+                .blockingGet();
+
+        assertEquals("echo", result.getToolName());
+        assertEquals("도구가 비활성화되어 있습니다: echo", result.getResult());
+        ArgumentCaptor<ToolCallEntity> captor = ArgumentCaptor.forClass(ToolCallEntity.class);
+        verify(toolCallDao).insert(captor.capture());
+        assertEquals("error", captor.getValue().getStatus());
+    }
+
+    @Test
+    void execute_withInvalidParams_returnsValidationErrorAndPersistsAudit() {
+        registry.register(new EchoTool());
+
+        ToolResult result = executor.execute(new ToolCall("echo", new LinkedHashMap<>()), "message-1")
+                .blockingGet();
+
+        assertEquals("필수 파라미터가 누락되었습니다: text", result.getResult());
+        ArgumentCaptor<ToolCallEntity> captor = ArgumentCaptor.forClass(ToolCallEntity.class);
+        verify(toolCallDao).insert(captor.capture());
+        assertEquals("error", captor.getValue().getStatus());
+        assertEquals("{}", captor.getValue().getToolParams());
+    }
+
+    @Test
+    void execute_whenToolThrows_returnsExecutionErrorAndPersistsAudit() {
+        registry.register(new FailingTool());
+
+        ToolResult result = executor.execute(new ToolCall("fail", new LinkedHashMap<>()), "message-1")
+                .blockingGet();
+
+        assertEquals("fail", result.getToolName());
+        assertEquals("도구 실행 오류: boom", result.getResult());
+        ArgumentCaptor<ToolCallEntity> captor = ArgumentCaptor.forClass(ToolCallEntity.class);
+        verify(toolCallDao).insert(captor.capture());
+        assertEquals("error", captor.getValue().getStatus());
+        assertEquals("도구 실행 오류: boom", captor.getValue().getToolResult());
+    }
+
     private static class EchoTool implements Tool {
 
         @Override
@@ -97,6 +167,32 @@ class ToolExecutorTest {
         @Override
         public Single<ToolResult> execute(JsonObject params) {
             return Single.just(new ToolResult("echo", true, params.get("text").getAsString()));
+        }
+    }
+
+    private static class FailingTool implements Tool {
+
+        @Override
+        public String getName() {
+            return "fail";
+        }
+
+        @Override
+        public String getDescription() {
+            return "Fails intentionally.";
+        }
+
+        @Override
+        public JsonObject getParameters() {
+            JsonObject params = new JsonObject();
+            params.addProperty("type", "object");
+            params.add("properties", new JsonObject());
+            return params;
+        }
+
+        @Override
+        public Single<ToolResult> execute(JsonObject params) {
+            return Single.error(new RuntimeException("boom"));
         }
     }
 }
